@@ -1,3 +1,4 @@
+import { mapWithConcurrency, QUEUE_CONCURRENCY } from "./concurrency.js"
 import type { RegistryState } from "./state.js"
 import type { QueueCounts, QueueInfo, QueueRegistry } from "./types.js"
 
@@ -63,10 +64,10 @@ export function createLifecycleOps(state: RegistryState): Pick<
       return state.configs.has(name)
     },
 
-    async list() {
-      const infos: QueueInfo[] = []
-      for (const name of state.configs.keys()) infos.push(await buildInfo(state, name))
-      return infos
+    list() {
+      return mapWithConcurrency([...state.configs.keys()], QUEUE_CONCURRENCY, (name) =>
+        buildInfo(state, name),
+      )
     },
 
     get(name) {

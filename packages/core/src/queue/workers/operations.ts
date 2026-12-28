@@ -1,3 +1,4 @@
+import { DEFAULT_BULLMQ_PREFIX } from "../discover.js"
 import type { RegistryState } from "../state.js"
 import type { QueueRegistry } from "../types.js"
 import type { WorkerInfo } from "./types.js"
@@ -21,52 +22,66 @@ export function parseWorkerName(clientName: string): string | null {
 }
 
 /**
- * Translate a single parsed-CLIENT-LIST entry from BullMQ into the
- * `WorkerInfo` the rest of the stack consumes. Handles two BullMQ
- * quirks in one place so `getWorkers` doesn't repeat them:
- *
- *   1. `parseClientList` rewrites `c.name` to the queue name and stores
- *      the original Redis client name under `c.rawname`.
- *   2. BullMQ falls back to `[{ name: "GCP does not support…" }]` on
- *      Redis hosts that block CLIENT LIST — we drop those rows here.
- *
- * Returns `null` for entries we can't make sense of so the caller can
- * filter cleanly.
- *
- * The cast to `Record<string, string>` is the one unsafe boundary
- * between BullMQ's loosely-typed return and our `WorkerInfo` —
- * containing it here keeps the rest of `getWorkers` typed.
+ * Parse `CLIENT LIST` output into one record per connection. Values
+ * never contain spaces (Redis rejects client names with spaces).
  */
-function parseClientEntry(
-  client: { [index: string]: string },
-  queueName: string,
-): WorkerInfo | null {
-  if (client.name?.includes("does not support")) return null
-  return {
-    id: client.id ?? "",
-    name: parseWorkerName(client.rawname ?? ""),
-    queue: queueName,
-    addr: client.addr ?? "",
-    ageSeconds: Number(client.age ?? 0),
-    idleSeconds: Number(client.idle ?? 0),
+function parseClientList(raw: string): Array<Record<string, string>> {
+  const clients: Array<Record<string, string>> = []
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line) continue
+    const client: Record<string, string> = {}
+    for (const pair of line.split(" ")) {
+      const eq = pair.indexOf("=")
+      if (eq > 0) client[pair.slice(0, eq)] = pair.slice(eq + 1)
+    }
+    clients.push(client)
   }
+  return clients
 }
+
+/**
+ * BullMQ names a worker's connection `<prefix>:<base64(queue)>`, plus
+ * `:w:<name>` when the worker was given a name. Mirrors BullMQ's own
+ * `Queue.getWorkers` matcher so one `CLIENT LIST` serves every queue.
+ */
+function workerClientPrefix(queueName: string, prefix: string): string {
+  return `${prefix}:${Buffer.from(queueName).toString("base64")}`
+}
+
+/** Matches BullMQ's message for hosts that block `CLIENT LIST` (e.g. GCP Memorystore). */
+const CLIENT_COMMAND_BLOCKED = /ERR unknown command ['`]\s*client\s*['`]/
 
 export function createWorkerOps(state: RegistryState): Pick<QueueRegistry, "getWorkers"> {
   return {
     async getWorkers() {
+      let raw: string
+      try {
+        raw = String(await state.redis.client("LIST"))
+      } catch (err) {
+        if (err instanceof Error && CLIENT_COMMAND_BLOCKED.test(err.message)) return []
+        throw err
+      }
+
+      const byClientName = new Map<string, string>()
+      for (const [name, cfg] of state.configs) {
+        byClientName.set(workerClientPrefix(cfg.name, cfg.prefix ?? DEFAULT_BULLMQ_PREFIX), name)
+      }
+
       const out: WorkerInfo[] = []
-      for (const name of state.configs.keys()) {
-        try {
-          const { queue } = state.getOrCreate(name)
-          const clients = await queue.getWorkers()
-          for (const c of clients) {
-            const entry = parseClientEntry(c, name)
-            if (entry) out.push(entry)
-          }
-        } catch (err) {
-          console.error(`[muleta] getWorkers failed for "${name}":`, err)
-        }
+      for (const client of parseClientList(raw)) {
+        const rawName = client.name
+        if (!rawName) continue
+        const sep = rawName.indexOf(":w:")
+        const queue = byClientName.get(sep === -1 ? rawName : rawName.slice(0, sep))
+        if (queue === undefined) continue
+        out.push({
+          id: client.id ?? "",
+          name: sep === -1 ? null : rawName.slice(sep + ":w:".length),
+          queue,
+          addr: client.addr ?? "",
+          ageSeconds: Number(client.age ?? 0),
+          idleSeconds: Number(client.idle ?? 0),
+        })
       }
       return out
     },

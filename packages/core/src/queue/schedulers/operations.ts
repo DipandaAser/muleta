@@ -1,4 +1,5 @@
 import type { JobSchedulerJson } from "bullmq"
+import { mapWithConcurrency, QUEUE_CONCURRENCY } from "../concurrency.js"
 import type { RegistryState } from "../state.js"
 import type { QueueRegistry } from "../types.js"
 import type { JobSchedulerInfo } from "./types.js"
@@ -45,17 +46,22 @@ export function createSchedulerOps(
     },
 
     async getAllJobSchedulers() {
-      const out: JobSchedulerInfo[] = []
-      for (const name of state.configs.keys()) {
-        try {
-          const { queue } = state.getOrCreate(name)
-          const raw = await queue.getJobSchedulers(0, -1, true)
-          for (const s of raw) out.push(mapScheduler(s, name))
-        } catch (err) {
-          // One bad queue shouldn't poison the cross-queue view.
-          console.error(`[muleta] getAllJobSchedulers failed for "${name}":`, err)
-        }
-      }
+      const perQueue = await mapWithConcurrency(
+        [...state.configs.keys()],
+        QUEUE_CONCURRENCY,
+        async (name) => {
+          try {
+            const { queue } = state.getOrCreate(name)
+            const raw = await queue.getJobSchedulers(0, -1, true)
+            return raw.map((s) => mapScheduler(s, name))
+          } catch (err) {
+            // One bad queue shouldn't poison the cross-queue view.
+            console.error(`[muleta] getAllJobSchedulers failed for "${name}":`, err)
+            return []
+          }
+        },
+      )
+      const out = perQueue.flat()
       // BullMQ orders within a single queue; sort the cross-queue
       // result so soonest-firing schedulers float to the top.
       // `next: null` (exhausted) sinks to the bottom.
