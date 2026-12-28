@@ -281,3 +281,11 @@ Endpoint definitions live in [`packages/server/src/endpoints`](https://github.co
 ## Auth
 
 The dashboard ships **without** authentication — see [docs/auth.md](auth.md) for the wrapping pattern. Don't deploy embedded muleta to a production host without an auth wrapper in front of the mount.
+
+## Request size limit
+
+The API accepts request bodies up to 1 MiB. Raise or lower it with `maxBodyBytes`:
+
+```ts
+createHandler({ endpoints: createEndpoints(muleta), assets: "bundled", maxBodyBytes: 5 * 1024 * 1024 })
+```

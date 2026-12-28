@@ -3,8 +3,10 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { serveStatic } from "@hono/node-server/serve-static"
 import { OpenAPIHono } from "@hono/zod-openapi"
+import { bodyLimit } from "hono/body-limit"
 import { crossSiteGuard } from "./csrf.js"
 import type { createEndpoints } from "./endpoints/index.js"
+import { securityHeaders } from "./headers.js"
 
 export interface CreateHandlerOptions {
   endpoints: ReturnType<typeof createEndpoints>
@@ -41,7 +43,15 @@ export interface CreateHandlerOptions {
    * default so a page an operator visits can't act with their cookies.
    */
   trustedOrigins?: readonly string[]
+  /**
+   * Largest request body the API accepts, in bytes. Defaults to 1 MiB,
+   * which leaves room for hand-written job data from the add-job form
+   * while stopping one request from filling the process's memory.
+   */
+  maxBodyBytes?: number
 }
+
+const DEFAULT_MAX_BODY_BYTES = 1024 * 1024
 
 /**
  * Resolve the path to the SPA bundle that ships inside this package's
@@ -99,18 +109,31 @@ function bundledUiPath(): string {
  * mount root is computed cleanly, and JSON-encode injected values so a
  * pathological mount path can't escape the script string.
  */
+/** JSON for an inline script: `<` is escaped so the value can't close the tag. */
+function scriptJson(value: string): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c")
+}
+
 function injectBaseUrl(html: string, mountPath: string): string {
   const base = mountPath.replace(/\/?(index\.html)?$/, "")
-  const tag = `<script>window.__MULETA_BASE__=${JSON.stringify(base)};</script>`
+  const tag = `<script>window.__MULETA_BASE__=${scriptJson(base)};</script>`
   let out = html.includes("<head>") ? html.replace("<head>", `<head>${tag}`) : tag + html
-  out = out.replace(/(__sveltekit_[a-z0-9]+\s*=\s*\{\s*base:\s*)""/, `$1${JSON.stringify(base)}`)
+  out = out.replace(/(__sveltekit_[a-z0-9]+\s*=\s*\{\s*base:\s*)""/, `$1${scriptJson(base)}`)
   if (base) out = out.replace(/(["'(])\/_app\//g, `$1${base}/_app/`)
   return out
 }
 
 export function createHandler(opts: CreateHandlerOptions) {
   const app = new OpenAPIHono()
+    .use(securityHeaders())
     .use(crossSiteGuard(opts.trustedOrigins ? { trustedOrigins: opts.trustedOrigins } : {}))
+    .use(
+      "/api/*",
+      bodyLimit({
+        maxSize: opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
+        onError: (c) => c.json({ error: "request body too large" }, 413),
+      }),
+    )
     .route("/api/v1", opts.endpoints)
 
   if (opts.assets) {

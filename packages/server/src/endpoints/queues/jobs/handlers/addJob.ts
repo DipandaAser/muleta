@@ -11,6 +11,9 @@ export const route = createRoute({
     params: z.object({ name: z.string().min(1) }),
     body: {
       content: { "application/json": { schema: AddJobRequestSchema } },
+      // Without `required`, a body sent with another content type skips
+      // validation entirely.
+      required: true,
       description: "Job to enqueue: BullMQ name, free-form data, optional opts.",
     },
   },

@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { z } from "@hono/zod-openapi"
 import { createMuleta, type Muleta } from "@muleta-dev/core"
 import { FlowProducer, Queue, Worker } from "bullmq"
@@ -409,6 +412,28 @@ describe("createHandler", () => {
       expect(res.status).toBe(400)
     })
 
+    it("returns 400 when the body isn't sent as JSON", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await handler.request("/api/v1/queues/emails/jobs", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: JSON.stringify({ name: "x" }),
+      })
+      expect(res.status).toBe(400)
+    })
+
+    it("returns 413 when the body is over the size limit", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta), maxBodyBytes: 1024 })
+      const res = await handler.request("/api/v1/queues/emails/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "x", data: { blob: "a".repeat(2048) } }),
+      })
+      expect(res.status).toBe(413)
+      const result = await muleta.queues.getJobs("emails", { states: ["waiting"] })
+      expect(result.total).toBe(0)
+    })
+
     it("returns 400 when name is missing", async () => {
       const handler = createHandler({ endpoints: createEndpoints(muleta) })
       const res = await handler.request("/api/v1/queues/emails/jobs", {
@@ -417,6 +442,31 @@ describe("createHandler", () => {
         body: JSON.stringify({ data: { foo: 1 } }),
       })
       expect(res.status).toBe(400)
+    })
+  })
+
+  describe("response headers", () => {
+    it("sets anti-framing and nosniff headers on API responses", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await handler.request("/api/v1/queues")
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+      expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'self'")
+    })
+
+    it("sets them on the SPA and keeps the mount path inside its script tag", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "muleta-ui-"))
+      writeFileSync(join(dir, "index.html"), "<html><head></head><body></body></html>")
+      const handler = createHandler({
+        endpoints: createEndpoints(muleta),
+        assets: { path: dir },
+        basePath: "/q</script><script>alert(1)//",
+      })
+      const res = await handler.request("/")
+      expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+      const html = await res.text()
+      expect(html).not.toContain("</script><script>alert(1)")
+      expect(html).toContain("\\u003c/script>")
     })
   })
 
