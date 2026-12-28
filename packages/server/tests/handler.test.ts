@@ -412,14 +412,14 @@ describe("createHandler", () => {
       expect(res.status).toBe(400)
     })
 
-    it("returns 400 when the body isn't sent as JSON", async () => {
+    it("returns 415 when the body isn't sent as JSON", async () => {
       const handler = createHandler({ endpoints: createEndpoints(muleta) })
       const res = await handler.request("/api/v1/queues/emails/jobs", {
         method: "POST",
         headers: { "content-type": "text/plain" },
         body: JSON.stringify({ name: "x" }),
       })
-      expect(res.status).toBe(400)
+      expect(res.status).toBe(415)
     })
 
     it("returns 413 when the body is over the size limit", async () => {

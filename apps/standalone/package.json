@@ -14,14 +14,14 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@hono/node-server": "^1.19.14",
+    "@hono/node-server": "^1.19.20",
     "@muleta-dev/core": "workspace:*",
     "@muleta-dev/server": "workspace:*",
     "@muleta-dev/ui": "workspace:*",
-    "bullmq": "^5.74.1",
-    "hono": "^4.12.18",
-    "ioredis": "^5.10.1",
-    "zod": "^4.3.6"
+    "bullmq": "^5.81.6",
+    "hono": "^4.13.28",
+    "ioredis": "^5.11.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",

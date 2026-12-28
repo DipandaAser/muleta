@@ -26,6 +26,10 @@ await build({
   // which esbuild happily inlines. Anything else goes through node_modules
   // at runtime.
   external: externals,
+  // Prefer a package's ESM build. Some deps (e.g. zod-to-openapi) list
+  // a CJS `main` with no exports map, and a bundled CJS `require` of an
+  // external package fails at runtime in an ESM bundle.
+  mainFields: ["module", "main"],
   // Bundles use `import.meta.url`; preserve the production semantics of
   // ESM modules by emitting an .mjs-style file.
   banner: { js: "// @muleta-dev/standalone — bundled production entry" },

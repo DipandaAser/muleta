@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@faker-js/faker": "^10.4.0",
-    "bullmq": "^5.74.1",
-    "ioredis": "^5.10.1"
+    "bullmq": "^5.81.6",
+    "ioredis": "^5.11.1"
   },
   "devDependencies": {
     "tsx": "^4.21.0",
