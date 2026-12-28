@@ -446,6 +446,22 @@ describe("QueueRegistry", () => {
       }
     })
 
+    it("finds workers on a queue with a custom prefix", async () => {
+      muleta.queues.register({ name: "billing", prefix: "app" })
+      const worker = new Worker("billing", async () => {}, {
+        connection: new Redis(redisUrl, { maxRetriesPerRequest: null }),
+        prefix: "app",
+        name: "b-1",
+      })
+      try {
+        await worker.waitUntilReady()
+        const workers = await muleta.queues.getWorkers()
+        expect(workers.find((w) => w.queue === "billing")?.name).toBe("b-1")
+      } finally {
+        await worker.close()
+      }
+    })
+
     it("aggregates workers across multiple registered queues", async () => {
       muleta.queues.register({ name: "reports" })
       const reportsProducer = new Queue("reports", { connection: producerConnection })

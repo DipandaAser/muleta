@@ -1,6 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi"
 import { streamSSE } from "hono/streaming"
 import { defineEndpoint } from "../../define.js"
+import { MAX_SNAPSHOT_AGE_MS, sharedSnapshot } from "../../snapshot.js"
 
 export const route = createRoute({
   method: "get",
@@ -26,25 +27,29 @@ export const route = createRoute({
  */
 export const healthEvents = defineEndpoint({
   route,
-  handler: (muleta) => (c) => {
-    const { interval } = c.req.valid("query")
+  handler: (muleta) => {
+    const snapshot = sharedSnapshot(() => muleta.health())
+    return (c) => {
+      const { interval } = c.req.valid("query")
+      const maxAge = Math.min(interval, MAX_SNAPSHOT_AGE_MS)
 
-    return streamSSE(c, async (stream) => {
-      let stopped = false
-      stream.onAbort(() => {
-        stopped = true
-      })
-
-      while (!stopped && !stream.aborted) {
-        const health = await muleta.health()
-        await stream.writeSSE({
-          event: "health",
-          data: JSON.stringify(health),
-          id: String(health.timestamp),
+      return streamSSE(c, async (stream) => {
+        let stopped = false
+        stream.onAbort(() => {
+          stopped = true
         })
-        if (stopped || stream.aborted) break
-        await stream.sleep(interval)
-      }
-    })
+
+        while (!stopped && !stream.aborted) {
+          const health = await snapshot(maxAge)
+          await stream.writeSSE({
+            event: "health",
+            data: JSON.stringify(health),
+            id: String(health.timestamp),
+          })
+          if (stopped || stream.aborted) break
+          await stream.sleep(interval)
+        }
+      })
+    }
   },
 })

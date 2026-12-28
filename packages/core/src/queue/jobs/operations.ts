@@ -21,10 +21,21 @@ const NAME_INDEX_STATES: JobState[] = [
 /** Cap per queue per refresh — bounds Redis cost on huge queues. */
 const NAME_INDEX_SCAN_LIMIT = 200
 
-async function jobToInfo(job: Job): Promise<JobInfo> {
-  // Multi-state queries mix jobs from several lists, so the authoritative
-  // state has to come from Redis. Cheap per-job lookup but N+1 over the page.
-  const state = (await job.getState()) as JobState
+/**
+ * States whose list holds only jobs in that state. BullMQ folds the
+ * paused list into `waiting`, so those two still need a per-job lookup.
+ */
+const SELF_DESCRIBING_STATES = new Set<JobState>([
+  "active",
+  "completed",
+  "failed",
+  "delayed",
+  "prioritized",
+  "waiting-children",
+])
+
+async function jobToInfo(job: Job, knownState?: JobState): Promise<JobInfo> {
+  const state = knownState ?? ((await job.getState()) as JobState)
   return {
     id: String(job.id),
     name: job.name,
@@ -138,8 +149,13 @@ export function createJobOps(
         queue.getJobCounts(...opts.states),
       ])
 
+      // A single-state page already knows every job's state; mixed pages
+      // need one lookup per job.
+      const [only] = opts.states
+      const knownState =
+        opts.states.length === 1 && only && SELF_DESCRIBING_STATES.has(only) ? only : undefined
       const jobs = await Promise.all(
-        rawJobs.filter((j): j is Job => j !== undefined).map(jobToInfo),
+        rawJobs.filter((j): j is Job => j !== undefined).map((j) => jobToInfo(j, knownState)),
       )
       const total = Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0)
 

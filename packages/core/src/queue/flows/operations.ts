@@ -1,4 +1,5 @@
 import type { Job, JobNode } from "bullmq"
+import { mapWithConcurrency, QUEUE_CONCURRENCY } from "../concurrency.js"
 import type { JobState } from "../jobs/types.js"
 import type { RegistryState } from "../state.js"
 import type { FlowJobNode, FlowSummary, GetFlowTreeOptions } from "./types.js"
@@ -30,29 +31,6 @@ const FLOW_ROOT_SCAN_LIMIT = 100
  */
 const FLOW_SUMMARY_CONCURRENCY = 8
 
-/**
- * Run `worker(item)` over `items` with at most `limit` promises
- * in flight at a time. Order-preserving — we still index back into
- * the original positions so callers can `filter` on the result.
- */
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const out = new Array<R>(items.length)
-  let cursor = 0
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const i = cursor++
-      if (i >= items.length) return
-      out[i] = await worker(items[i]!)
-    }
-  })
-  await Promise.all(runners)
-  return out
-}
-
 export interface FlowOps {
   /**
    * List flow roots living on the given queue, newest-first. Throws if
@@ -80,75 +58,51 @@ export interface FlowOps {
   ): Promise<FlowJobNode | null>
 }
 
+async function listFlowRoots(state: RegistryState, name: string): Promise<FlowSummary[]> {
+  const { queue } = state.getOrCreate(name)
+  const jobs = await queue.getJobs(FLOW_ROOT_SCAN_STATES, 0, FLOW_ROOT_SCAN_LIMIT - 1, false)
+  const roots = jobs.filter((j): j is Job => Boolean(j) && !j.parentKey)
+
+  // Each root costs 2 Redis round-trips (`getState` +
+  // `getDependenciesCount`), so the fan-out is bounded.
+  const summaries = await mapWithConcurrency(roots, FLOW_SUMMARY_CONCURRENCY, async (job) => {
+    const [stateRaw, deps] = await Promise.all([
+      job.getState() as Promise<JobState>,
+      job.getDependenciesCount(),
+    ])
+    const childrenCount = (deps.processed ?? 0) + (deps.unprocessed ?? 0)
+    if (childrenCount === 0) return null
+    return {
+      id: String(job.id),
+      queue: name,
+      name: job.name,
+      state: stateRaw,
+      addedAt: job.timestamp,
+      childrenCount,
+    } satisfies FlowSummary
+  })
+  return summaries.filter((s): s is FlowSummary => s !== null)
+}
+
 export function createFlowOps(state: RegistryState): FlowOps {
   return {
-    async getFlows(name) {
-      const { queue } = state.getOrCreate(name)
-      const jobs = await queue.getJobs(FLOW_ROOT_SCAN_STATES, 0, FLOW_ROOT_SCAN_LIMIT - 1, false)
-      const roots = jobs.filter((j): j is Job => Boolean(j) && !j.parentKey)
-
-      // Bounded fan-out: each root costs 2 Redis round-trips
-      // (`getState` + `getDependenciesCount`). With 100 candidate
-      // roots that would be 200 simultaneous commands without the
-      // limiter — fine on local Redis but a noticeable spike against
-      // managed tiers.
-      const summaries = await mapWithConcurrency(roots, FLOW_SUMMARY_CONCURRENCY, async (job) => {
-        const [stateRaw, deps] = await Promise.all([
-          job.getState() as Promise<JobState>,
-          job.getDependenciesCount(),
-        ])
-        const childrenCount = (deps.processed ?? 0) + (deps.unprocessed ?? 0)
-        if (childrenCount === 0) return null
-        return {
-          id: String(job.id),
-          queue: name,
-          name: job.name,
-          state: stateRaw,
-          addedAt: job.timestamp,
-          childrenCount,
-        } satisfies FlowSummary
-      })
-      return summaries.filter((s): s is FlowSummary => s !== null)
-    },
+    getFlows: (name) => listFlowRoots(state, name),
 
     async getAllFlows() {
-      const out: FlowSummary[] = []
-      for (const name of state.configs.keys()) {
-        try {
-          const { queue } = state.getOrCreate(name)
-          const jobs = await queue.getJobs(
-            FLOW_ROOT_SCAN_STATES,
-            0,
-            FLOW_ROOT_SCAN_LIMIT - 1,
-            false,
-          )
-          const roots = jobs.filter((j): j is Job => Boolean(j) && !j.parentKey)
-          const summaries = await mapWithConcurrency(
-            roots,
-            FLOW_SUMMARY_CONCURRENCY,
-            async (job) => {
-              const [stateRaw, deps] = await Promise.all([
-                job.getState() as Promise<JobState>,
-                job.getDependenciesCount(),
-              ])
-              const childrenCount = (deps.processed ?? 0) + (deps.unprocessed ?? 0)
-              if (childrenCount === 0) return null
-              return {
-                id: String(job.id),
-                queue: name,
-                name: job.name,
-                state: stateRaw,
-                addedAt: job.timestamp,
-                childrenCount,
-              } satisfies FlowSummary
-            },
-          )
-          for (const s of summaries) if (s) out.push(s)
-        } catch (err) {
-          // One bad queue shouldn't poison the cross-queue view.
-          console.error(`[muleta] getAllFlows failed for "${name}":`, err)
-        }
-      }
+      const perQueue = await mapWithConcurrency(
+        [...state.configs.keys()],
+        QUEUE_CONCURRENCY,
+        async (name) => {
+          try {
+            return await listFlowRoots(state, name)
+          } catch (err) {
+            // One bad queue shouldn't poison the cross-queue view.
+            console.error(`[muleta] getAllFlows failed for "${name}":`, err)
+            return []
+          }
+        },
+      )
+      const out = perQueue.flat()
       // Newest-first across queues so recently-fired flows float to the
       // top of the global rail regardless of which queue they live on.
       out.sort((a, b) => b.addedAt - a.addedAt)
