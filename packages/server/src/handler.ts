@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { serveStatic } from "@hono/node-server/serve-static"
 import { OpenAPIHono } from "@hono/zod-openapi"
+import { crossSiteGuard } from "./csrf.js"
 import type { createEndpoints } from "./endpoints/index.js"
 
 export interface CreateHandlerOptions {
@@ -34,6 +35,12 @@ export interface CreateHandlerOptions {
    * explicitly. Does NOT affect routing — that's your framework's job.
    */
   basePath?: string
+  /**
+   * Origins, besides the dashboard's own, allowed to send writes
+   * (POST, DELETE) from a browser. Cross-site writes are rejected by
+   * default so a page an operator visits can't act with their cookies.
+   */
+  trustedOrigins?: readonly string[]
 }
 
 /**
@@ -102,7 +109,9 @@ function injectBaseUrl(html: string, mountPath: string): string {
 }
 
 export function createHandler(opts: CreateHandlerOptions) {
-  const app = new OpenAPIHono().route("/api/v1", opts.endpoints)
+  const app = new OpenAPIHono()
+    .use(crossSiteGuard(opts.trustedOrigins ? { trustedOrigins: opts.trustedOrigins } : {}))
+    .route("/api/v1", opts.endpoints)
 
   if (opts.assets) {
     const path = opts.assets === "bundled" ? bundledUiPath() : opts.assets.path
