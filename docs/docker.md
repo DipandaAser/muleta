@@ -21,8 +21,12 @@ The image is multi-arch (`linux/amd64` + `linux/arm64`) — works on Apple Silic
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `MULETA_REDIS_URL` | yes | `redis://[user:password@]host:port[/db]`. TLS: `rediss://...` |
+| `MULETA_USERNAME` | recommended | Sign-in name for the dashboard and API (HTTP Basic auth). Set together with `MULETA_PASSWORD`. |
+| `MULETA_PASSWORD` | recommended | Sign-in password. Without both variables the dashboard is open to anyone who can reach the port. |
 
-That's the entire surface for v0.1. Queues are auto-discovered from Redis — any BullMQ queue under the default `bull:` prefix shows up within 15 s. No registration step required.
+Basic auth sends the password with every request, so serve the dashboard over HTTPS (a reverse proxy in front of the container) when it leaves your machine.
+
+Queues are auto-discovered from Redis: any BullMQ queue under the default `bull:` prefix shows up within 15 s. No registration step required.
 
 The container always binds port `3737`. Map a different host port at the proxy / `docker run -p` level (`-p 8080:3737`).
 
