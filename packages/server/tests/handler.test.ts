@@ -133,6 +133,71 @@ describe("createHandler", () => {
     })
   })
 
+  describe("cross-site writes", () => {
+    const pause = (handler: Handler, headers: Record<string, string>): Promise<Response> =>
+      handler.request("/api/v1/queues/emails/pause", { method: "POST", headers })
+
+    it("rejects a write the browser marks as cross-site", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await pause(handler, { "sec-fetch-site": "cross-site" })
+      expect(res.status).toBe(403)
+      expect((await muleta.queues.get("emails")).isPaused).toBe(false)
+    })
+
+    it("rejects a same-site write from a sibling subdomain", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await pause(handler, { "sec-fetch-site": "same-site" })
+      expect(res.status).toBe(403)
+    })
+
+    it("allows a same-origin write", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await pause(handler, { "sec-fetch-site": "same-origin" })
+      expect(res.status).toBe(204)
+    })
+
+    it("falls back to Origin when Sec-Fetch-Site is missing", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      expect((await pause(handler, { origin: "https://evil.example" })).status).toBe(403)
+      expect((await pause(handler, { origin: "null" })).status).toBe(403)
+      expect((await pause(handler, { origin: "http://localhost" })).status).toBe(204)
+    })
+
+    it("accepts the forwarded host behind a proxy", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await pause(handler, {
+        origin: "https://ops.example.com",
+        "x-forwarded-host": "ops.example.com",
+      })
+      expect(res.status).toBe(204)
+    })
+
+    it("allows non-browser clients that send neither header", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      expect((await pause(handler, {})).status).toBe(204)
+    })
+
+    it("allows trusted origins", async () => {
+      const handler = createHandler({
+        endpoints: createEndpoints(muleta),
+        trustedOrigins: ["https://admin.example.com"],
+      })
+      const res = await pause(handler, {
+        origin: "https://admin.example.com",
+        "sec-fetch-site": "cross-site",
+      })
+      expect(res.status).toBe(204)
+    })
+
+    it("leaves reads alone", async () => {
+      const handler = createHandler({ endpoints: createEndpoints(muleta) })
+      const res = await handler.request("/api/v1/queues", {
+        headers: { "sec-fetch-site": "cross-site" },
+      })
+      expect(res.status).toBe(200)
+    })
+  })
+
   it("GET /api/v1/queues/:name/jobs returns a page of jobs", async () => {
     await producer.add("send", { to: "a@b" })
     await producer.add("send", { to: "b@b" })

@@ -112,3 +112,18 @@ A few things to think through when wiring auth — these aren't muleta-specific,
 ## Roadmap
 
 A built-in viewer/admin role split, audit log of mutating actions, and an optional bearer-token mode are tracked in the roadmap. They will not change the wrapping pattern above — wrapping with your own middleware will always work.
+
+## Cross-site requests
+
+When your auth uses cookies, a page on another site could try to make an operator's browser send writes to the dashboard. muleta rejects writes (POST, DELETE) that the browser marks as coming from another site, using `Sec-Fetch-Site` and, for older browsers, `Origin`. Requests that carry neither header (curl, server-to-server calls) are not affected.
+
+If a separate frontend on another origin calls the API through your own CORS setup, list it in `trustedOrigins`:
+
+```ts
+const dashboard = createHandler({
+  endpoints: createEndpoints(muleta),
+  assets: "bundled",
+  basePath: "/admin/queues",
+  trustedOrigins: ["https://admin.example.com"],
+})
+```
