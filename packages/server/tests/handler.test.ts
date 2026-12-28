@@ -218,6 +218,20 @@ describe("createHandler", () => {
     expect(body.jobs[0]).toMatchObject({ name: "send", state: "waiting" })
   })
 
+  it("GET /api/v1/queues/:name/jobs reads asc=false as newest first", async () => {
+    const first = await producer.add("send", { i: 0 })
+    const last = await producer.add("send", { i: 1 })
+    const handler = createHandler({ endpoints: createEndpoints(muleta) })
+
+    const desc = await handler.request("/api/v1/queues/emails/jobs?state=waiting&asc=false")
+    const descBody = (await desc.json()) as { jobs: Array<{ id: string }> }
+    expect(descBody.jobs[0]?.id).toBe(last.id)
+
+    const asc = await handler.request("/api/v1/queues/emails/jobs?state=waiting&asc=true")
+    const ascBody = (await asc.json()) as { jobs: Array<{ id: string }> }
+    expect(ascBody.jobs[0]?.id).toBe(first.id)
+  })
+
   it("GET /api/v1/queues/:name/jobs rejects invalid state", async () => {
     const handler = createHandler({ endpoints: createEndpoints(muleta) })
     const res = await handler.request("/api/v1/queues/emails/jobs?state=nonsense")

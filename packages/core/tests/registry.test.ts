@@ -186,6 +186,33 @@ describe("QueueRegistry", () => {
     expect(mixed.jobs.map((j) => j.state).sort()).toEqual(["delayed", "waiting", "waiting"])
   })
 
+  it("getJobs() pages several states as one list without gaps or repeats", async () => {
+    const waiting = []
+    for (let i = 0; i < 3; i++) waiting.push(await producer.add("send", { i }))
+    const delayed = []
+    for (let i = 0; i < 2; i++) {
+      delayed.push(await producer.add("send", { d: i }, { delay: 60_000 + i }))
+    }
+
+    const pages = []
+    for (let start = 0; start < 6; start += 2) {
+      pages.push(
+        await muleta.queues.getJobs("emails", {
+          states: ["waiting", "delayed"],
+          start,
+          end: start + 1,
+        }),
+      )
+    }
+
+    expect(pages.map((p) => p.total)).toEqual([5, 5, 5])
+    expect(pages.map((p) => p.jobs.length)).toEqual([2, 2, 1])
+    const ids = pages.flatMap((p) => p.jobs.map((j) => j.id))
+    expect(new Set(ids).size).toBe(5)
+    expect(ids.slice(0, 3).sort()).toEqual(waiting.map((j) => j.id).sort())
+    expect(pages[1]?.jobs.map((j) => j.state)).toEqual(["waiting", "delayed"])
+  })
+
   describe("health", () => {
     it("returns a ready status with ping + info when Redis is reachable", async () => {
       const h = await muleta.health()
