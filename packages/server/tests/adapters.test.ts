@@ -117,6 +117,21 @@ describe("framework adapters", () => {
       }
     })
 
+    it("only strips stripPath on a path segment boundary", async () => {
+      const dashboard = createHandler({ endpoints: createEndpoints(muleta) })
+
+      const { baseUrl, close } = await withServer((req, res) => {
+        honoToNode(dashboard, req, res, { stripPath: "/admin" })
+      })
+
+      try {
+        const res = await fetch(`${baseUrl}/adminapi/v1/queues`)
+        expect(res.status).toBe(404)
+      } finally {
+        await close()
+      }
+    })
+
     it("works without stripPath when the handler is mounted at root", async () => {
       const dashboard = createHandler({ endpoints: createEndpoints(muleta) })
 

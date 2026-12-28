@@ -16,6 +16,13 @@ export interface HonoToNodeOptions {
   stripPath?: string
 }
 
+/** True when `url` is `prefix` itself or sits under it (`/admin` matches `/admin/x`, not `/administrator`). */
+function hasPathPrefix(url: string, prefix: string): boolean {
+  if (!url.startsWith(prefix)) return false
+  const next = url.charAt(prefix.length)
+  return next === "" || next === "/" || next === "?"
+}
+
 /**
  * Adapt a muleta handler (or any Hono app) to a raw Node
  * `(req, res) => Promise<void>` form for frameworks that hand you
@@ -59,7 +66,7 @@ export async function honoToNode(
   res: ServerResponse,
   opts?: HonoToNodeOptions,
 ): Promise<void> {
-  if (opts?.stripPath && req.url?.startsWith(opts.stripPath)) {
+  if (opts?.stripPath && req.url && hasPathPrefix(req.url, opts.stripPath)) {
     req.url = req.url.slice(opts.stripPath.length) || "/"
   }
   await getRequestListener(handler.fetch.bind(handler))(req, res)
