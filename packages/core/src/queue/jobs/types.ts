@@ -51,10 +51,14 @@ export interface JobDetail extends JobInfo {
 }
 
 export interface GetJobsOptions {
+  /**
+   * States to list. Several states page as one list: every job of the
+   * first state, then the next, each in BullMQ's own order.
+   */
   states: JobState[]
   /** Inclusive start index into the state's list. Default 0. */
   start?: number
-  /** Exclusive end index. Default 19 (i.e. 20-item page). */
+  /** Inclusive end index. Default `start + 19` (a 20-item page). */
   end?: number
   /** ascending timestamp order. Default false (newest first). */
   asc?: boolean

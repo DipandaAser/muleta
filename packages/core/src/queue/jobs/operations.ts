@@ -143,21 +143,40 @@ export function createJobOps(
       const start = opts.start ?? 0
       const end = opts.end ?? start + 19
       const asc = opts.asc ?? false
+      // BullMQ already includes paused jobs under `waiting`; asking for
+      // both would count them twice.
+      const states = opts.states.includes("waiting")
+        ? opts.states.filter((s) => s !== "paused")
+        : opts.states
 
-      const [rawJobs, counts] = await Promise.all([
-        queue.getJobs(opts.states, start, end, asc),
-        queue.getJobCounts(...opts.states),
-      ])
+      // Treat the selected states as one list, each state's jobs in
+      // BullMQ's own order, one state after another. Asking BullMQ for
+      // several states at once applies start/end to every state
+      // separately, so a 20-job page could hold 20 per state and offsets
+      // past the first page skipped or repeated jobs.
+      const counts = await Promise.all(states.map((s) => queue.getJobCountByTypes(s)))
+      const total = counts.reduce((sum, n) => sum + n, 0)
 
-      // A single-state page already knows every job's state; mixed pages
-      // need one lookup per job.
-      const [only] = opts.states
-      const knownState =
-        opts.states.length === 1 && only && SELF_DESCRIBING_STATES.has(only) ? only : undefined
-      const jobs = await Promise.all(
-        rawJobs.filter((j): j is Job => j !== undefined).map((j) => jobToInfo(j, knownState)),
-      )
-      const total = Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0)
+      const jobs: JobInfo[] = []
+      let skip = start
+      let want = end - start + 1
+      for (const [i, jobState] of states.entries()) {
+        if (want <= 0) break
+        const count = counts[i] ?? 0
+        if (skip >= count) {
+          skip -= count
+          continue
+        }
+        const take = Math.min(want, count - skip)
+        const page = await queue.getJobs([jobState], skip, skip + take - 1, asc)
+        const knownState = SELF_DESCRIBING_STATES.has(jobState) ? jobState : undefined
+        const infos = await Promise.all(
+          page.filter((j): j is Job => j !== undefined).map((j) => jobToInfo(j, knownState)),
+        )
+        jobs.push(...infos)
+        want -= take
+        skip = 0
+      }
 
       return { jobs, total }
     },

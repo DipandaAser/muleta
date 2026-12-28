@@ -41,12 +41,17 @@ export const route = createRoute({
       state: StateListQuerySchema,
       limit: z.coerce.number().int().min(1).max(100).optional().default(20),
       offset: z.coerce.number().int().min(0).optional().default(0),
-      asc: z.coerce.boolean().optional().default(false),
+      // `z.coerce.boolean()` turns the string "false" into true.
+      asc: z
+        .enum(["true", "false", "1", "0"])
+        .optional()
+        .transform((v) => v === "true" || v === "1"),
     }),
   },
   responses: {
     200: {
-      description: "Page of jobs in the given state(s), newest-first by default.",
+      description:
+        "Page of jobs in the given state(s). With several states, jobs come one state after another (in the order given), each state newest-first by default.",
       content: { "application/json": { schema: ListJobsResponseSchema } },
     },
     404: { description: "Queue is not registered." },
