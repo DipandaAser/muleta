@@ -64,8 +64,8 @@
     "ioredis": "^5"
   },
   "devDependencies": {
-    "bullmq": "^5.74.1",
-    "ioredis": "^5.10.1",
+    "bullmq": "^5.81.6",
+    "ioredis": "^5.11.1",
     "testcontainers": "^11.14.0",
     "vitest": "^4.1.4"
   }

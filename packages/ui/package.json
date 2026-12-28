@@ -33,15 +33,15 @@
     "@shikijs/langs": "^4.0.2",
     "@shikijs/monaco": "^4.0.2",
     "@xyflow/svelte": "^1.5.2",
-    "cron-parser": "^5.5.0",
+    "cron-parser": "^5.12.1",
     "cronstrue": "^3.14.0",
-    "hono": "^4.12.18",
+    "hono": "^4.13.28",
     "monaco-editor": "^0.55.1",
     "shiki": "^4.0.2"
   },
   "devDependencies": {
-    "@sveltejs/adapter-static": "^3.0.10",
-    "@sveltejs/kit": "^2.57.0",
+    "@sveltejs/adapter-static": "^3.0.11",
+    "@sveltejs/kit": "^2.70.4",
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/node": "^25.6.0",
@@ -51,6 +51,6 @@
     "svelte-check": "^4.4.6",
     "tailwindcss": "^4.2.2",
     "typescript": "^6.0.2",
-    "vite": "^8.0.7"
+    "vite": "^8.4.6"
   }
 }
